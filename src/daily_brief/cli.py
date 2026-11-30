@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # ציונים וחיזוקים חדשים בלבד (ראו state.keep_new_only); הדמו מציג הכול.
     seen_before = load_seen(state_path)
-    seen_now = set(seen_before or ())
+    seen_now = dict(seen_before or {})
     tracked = any(kid.grades or kid.praise for kid in brief.kids)
     if collector_name != "demo":
         seen_now = keep_new_only(brief.kids, seen_before)

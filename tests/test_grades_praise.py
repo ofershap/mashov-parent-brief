@@ -69,7 +69,7 @@ class PraiseMappingTest(unittest.TestCase):
 
     def test_exact_type_override(self):
         rows = [{"type": "עידוד", "subject": "עברית", "date": "2030-11-02T00:00:00"}]
-        self.assertEqual(len(map_praise("עמית", rows, frozenset({"עידוד"}))), 1)
+        self.assertEqual(len(map_praise("עמית", rows, {"praise": frozenset({"עידוד"})})), 1)
 
     def test_record_without_readable_type_fails_closed(self):
         with self.assertRaises(CollectorError):
@@ -113,6 +113,28 @@ class NewOnceTest(unittest.TestCase):
         keep_new_only(kids_again, seen2)
         self.assertEqual(kids_again[0].grades, [])
 
+    def test_changed_score_for_same_assessment_is_one_labeled_update(self):
+        base = [Grade("מתמטיקה", "80", "בוחן", "2.11.2030", "מתמטיקה|בוחן|2.11.2030", revision="80")]
+        seen = keep_new_only([KidBrief(name="נועה", grades=base)], None)
+        # אותו מבחן, ציון תוקן: הצגה אחת כעדכון, לא כציון חדש ולא כפילות עם הישן
+        fixed = KidBrief(name="נועה", grades=[Grade("מתמטיקה", "85", "בוחן", "2.11.2030", "מתמטיקה|בוחן|2.11.2030", revision="85")])
+        seen2 = keep_new_only([fixed], seen)
+        self.assertEqual([(g.score, g.updated) for g in fixed.grades], [("85", True)])
+        self.assertIn("🔄 *ציון עודכן:* מתמטיקה: 85", format_brief(_brief_with(fixed)))
+        again = KidBrief(name="נועה", grades=[Grade("מתמטיקה", "85", "בוחן", "2.11.2030", "מתמטיקה|בוחן|2.11.2030", revision="85")])
+        keep_new_only([again], seen2)
+        self.assertEqual(again.grades, [])
+
+    def test_unchanged_regrade_is_silent_and_new_assessment_is_new(self):
+        k = lambda *g: KidBrief(name="נועה", grades=list(g))
+        a = Grade("מתמטיקה", "80", "בוחן", "2.11.2030", "m|b|2", revision="80")
+        seen = keep_new_only([k(a)], None)
+        a2 = Grade("מתמטיקה", "80", "בוחן", "2.11.2030", "m|b|2", revision="80")
+        b = Grade("מדעים", "70", "דוח", "3.11.2030", "s|r|3", revision="70")
+        kid = k(a2, b)
+        keep_new_only([kid], seen)
+        self.assertEqual([(g.subject, g.updated) for g in kid.grades], [("מדעים", False)])
+
     def test_same_grade_for_two_kids_is_not_merged(self):
         a = KidBrief(name="א", grades=[Grade("מתמטיקה", "90", key="same")])
         seen = keep_new_only([a], None)
@@ -128,6 +150,51 @@ class NewOnceTest(unittest.TestCase):
             raw = path.read_text(encoding="utf-8")
             self.assertNotIn("מתמטיקה", raw)
             self.assertEqual(len(load_seen(path)), 2)
+
+    def test_old_list_state_is_treated_as_first_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            path.write_text('{"seen": ["a", "b"]}', encoding="utf-8")
+            self.assertIsNone(load_seen(path))
+
+
+def _brief_with(kid):
+    brief = demo.collect()
+    brief.kids = [kid]
+    return brief
+
+
+class BehaviorCategoriesTest(unittest.TestCase):
+    ROWS = [
+        {"type": "חיזוק חיובי", "subject": "עברית", "date": "2030-11-02T00:00:00", "lesson": 1},
+        {"type": "נוכח", "subject": "עברית", "date": "2030-11-02T00:00:00", "lesson": 1},
+        {"type": "חיסור", "subject": "מתמטיקה", "date": "2030-11-02T00:00:00", "lesson": 2},
+        {"type": "איחור", "subject": "מדעים", "date": "2030-11-02T00:00:00", "lesson": 3},
+        {"type": "ציוד לא הובא", "subject": "ספורט", "date": "2030-11-02T00:00:00", "lesson": 4},
+        {"type": "הערה על שיעור", "subject": "אנגלית", "date": "2030-11-02T00:00:00", "lesson": 5},
+    ]
+
+    def test_default_collects_only_positive_reinforcement(self):
+        out = map_praise("עמית", self.ROWS, {"praise": frozenset({"חיזוק חיובי"}), "negative": frozenset(), "remark": frozenset()})
+        self.assertEqual([(p.category, p.title) for p in out], [("praise", "חיזוק חיובי")])
+
+    def test_unconfigured_categories_collect_nothing_not_guessed(self):
+        out = map_praise("עמית", self.ROWS)  # סביבה ריקה: רק ברירת המחדל המוכרת
+        self.assertEqual([p.category for p in out], ["praise"])
+
+    def test_remark_and_negative_only_when_configured_exactly(self):
+        cats = {"praise": frozenset({"חיזוק חיובי"}), "negative": frozenset({"ציוד לא הובא"}), "remark": frozenset({"הערה על שיעור"})}
+        out = map_praise("עמית", self.ROWS, cats)
+        self.assertEqual(sorted(p.category for p in out), ["negative", "praise", "remark"])
+        # נוכחות/חיסור/איחור לא מומרים לשלילי בשום מצב
+        self.assertFalse({"נוכח", "חיסור", "איחור"} & {p.title for p in out})
+
+    def test_category_icons_in_format(self):
+        kid = KidBrief(name="עמית", praise=[Praise("הערה על שיעור", category="remark", subject="אנגלית"),
+                                             Praise("ציוד לא הובא", category="negative", subject="ספורט")])
+        text = format_brief(_brief_with(kid))
+        self.assertIn("✏️ *הערה על שיעור:* ב", text)
+        self.assertIn("⚠️ *ציוד לא הובא:* ב", text)
 
 
 class FormatTest(unittest.TestCase):

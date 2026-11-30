@@ -77,12 +77,14 @@ def _format_kid(kid: KidBrief, emoji: str) -> list[str]:
         subject = f"{grade.subject}: " if grade.subject else ""
         title = f" ({grade.title})" if grade.title else ""
         date = f", {grade.date}" if grade.date else ""
-        lines.append(f"🆕 *ציון חדש:* {subject}{grade.score}{title}{date}")
+        label = "🔄 *ציון עודכן:*" if grade.updated else "🆕 *ציון חדש:*"
+        lines.append(f"{label} {subject}{grade.score}{title}{date}")
     for praise in kid.praise:
         subject = f" ב{praise.subject}" if praise.subject else ""
         teacher = f", {praise.teacher}" if praise.teacher else ""
         date = f" ({praise.date})" if praise.date else ""
-        lines.append(f"🌟 *{praise.title}:*{subject}{teacher}{date}")
+        icon = {"praise": "🌟", "negative": "⚠️", "remark": "✏️"}.get(praise.category, "📝")
+        lines.append(f"{icon} *{praise.title}:*{subject}{teacher}{date}")
     return _spaced(lines)
 
 

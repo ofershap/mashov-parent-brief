@@ -315,10 +315,23 @@ _BEHAVE_DATE_KEYS = ("date", "lessonDate", "eventDate")
 DEFAULT_PRAISE_TYPES = ("חיזוק חיובי",)
 
 
-def _praise_types() -> frozenset[str]:
-    raw = os.environ.get("MASHOV_PRAISE_TYPES", "")
-    items = [item.strip() for item in raw.split(",") if item.strip()]
-    return frozenset(items or DEFAULT_PRAISE_TYPES)
+def _types_from_env(name: str, default: tuple[str, ...] = ()) -> frozenset[str]:
+    items = [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
+    return frozenset(items or default)
+
+
+def behavior_categories() -> dict[str, frozenset[str]]:
+    """קטגוריות התנהגות לאיסוף, לפי שם הסוג המדויק במשו״ב.
+
+    חיזוק חיובי: ברירת מחדל מוכרת. שלילי והערות: אין ברירת מחדל, כי שמות הסוגים
+    בממשק טרם אומתו; הם נאספים רק אם הגדרתם אותם במפורש
+    (MASHOV_NEGATIVE_TYPES, MASHOV_REMARK_TYPES). בלי הגדרה: לא נאספים.
+    """
+    return {
+        "praise": _types_from_env("MASHOV_PRAISE_TYPES", DEFAULT_PRAISE_TYPES),
+        "negative": _types_from_env("MASHOV_NEGATIVE_TYPES"),
+        "remark": _types_from_env("MASHOV_REMARK_TYPES"),
+    }
 
 
 def _score_text(value) -> str:
@@ -349,20 +362,21 @@ def map_grades(name: str, rows) -> list[Grade]:
         date_ = _format_given(_first_key(raw, _GRADE_DATE_KEYS))
         out.append(Grade(
             subject=subject, score=score, title=title, date=date_,
-            key="|".join((subject, title, date_, score)),
+            key="|".join((subject, title, date_)), revision=score,
         ))
     if rows and not out and unreadable == len(rows):
         _fail(f"אף רשומת ציון של {name} לא נקראה ({unreadable} רשומות): דרוש כיול של שמות השדות.")
     return out
 
 
-def map_praise(name: str, rows, praise_types: frozenset[str] | None = None) -> list[Praise]:
+def map_praise(name: str, rows, categories: dict[str, frozenset[str]] | None = None) -> list[Praise]:
     """מסנן את רשומות ההתנהגות לסוגי חיזוק חיובי מוכרים (התאמה מדויקת) בלבד.
 
     כל סוג אחר (נוכחות, איחור, הערה...) לא נאסף ולא מוצג, ובפרט לא מנחשים לפי
     מילה. רשומה בלי שדה סוג קריא נכשלת סגור: אי אפשר לדעת מה היא.
     """
-    known = praise_types if praise_types is not None else _praise_types()
+    cats = categories if categories is not None else behavior_categories()
+    by_type = {t: cat for cat, types in cats.items() for t in types}
     rows = _require_list(rows, f"התנהגות של {name}")
     out: list[Praise] = []
     for raw in rows:
@@ -370,7 +384,8 @@ def map_praise(name: str, rows, praise_types: frozenset[str] | None = None) -> l
         kind = _first_key(raw, _BEHAVE_TYPE_KEYS).strip()
         if not kind:
             _fail(f"רשומת התנהגות בלי סוג קריא אצל {name}: דרוש כיול של שמות השדות.")
-        if kind not in known:
+        category = by_type.get(kind)
+        if category is None:
             continue
         subject = _first_key(raw, _BEHAVE_SUBJECT_KEYS)
         teacher = _first_key(raw, _BEHAVE_TEACHER_KEYS)
@@ -379,7 +394,7 @@ def map_praise(name: str, rows, praise_types: frozenset[str] | None = None) -> l
         # זהות האירוע כוללת את הסוג והשיעור: אותו ילד/תאריך/מקצוע יכול להכיל גם
         # רשומת נוכחות וגם רשומת חיזוק חיובי נפרדת, והן לא מתמזגות.
         out.append(Praise(
-            title=kind, subject=subject, teacher=teacher, date=date_,
+            title=kind, category=category, subject=subject, teacher=teacher, date=date_,
             key="|".join((kind, subject, teacher, date_, lesson)),
         ))
     return out

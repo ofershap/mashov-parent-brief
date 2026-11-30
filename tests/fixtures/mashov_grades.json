@@ -1,0 +1,5 @@
+[
+  {"subject": "מתמטיקה", "event": "בוחן פרק 3", "date": "2030-11-02T00:00:00", "grade": 92, "teacher": "רוני", "type": "exam"},
+  {"subject": "אנגלית", "event": "הצגה בעל פה", "date": "2030-11-03T00:00:00", "grade": 87.5, "teacher": "דנה", "type": "exam"},
+  {"subject": "מדעים", "event": "דוח מעבדה", "date": "2030-11-04T00:00:00", "grade": null, "teacher": "גלית", "type": "exam"}
+]

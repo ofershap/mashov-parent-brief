@@ -33,6 +33,24 @@ class SchoolEvent:
 
 
 @dataclass
+class Grade:
+    subject: str
+    score: str         # הציון כפי שהמקור מספק, כמחרוזת (למשל "92")
+    title: str = ""    # שם המבחן/המטלה אם קיים
+    date: str = ""     # DD.MM.YYYY או "" אם המקור לא סיפק
+    key: str = ""      # מזהה יציב לזיהוי "חדש" בין ריצות
+
+
+@dataclass
+class Praise:
+    title: str         # סוג הרישום כפי שמשו״ב מציגה (למשל חיזוק חיובי)
+    subject: str = ""
+    teacher: str = ""
+    date: str = ""
+    key: str = ""
+
+
+@dataclass
 class SchoolMessage:
     sender: str
     subject: str
@@ -73,6 +91,8 @@ class KidBrief:
     homework: list[Homework] = field(default_factory=list)
     events: list[SchoolEvent] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    grades: list[Grade] = field(default_factory=list)    # רק ציונים חדשים; אופציונלי (MASHOV_GRADES=1)
+    praise: list[Praise] = field(default_factory=list)   # רק חיזוקים חדשים; אופציונלי (MASHOV_BEHAVIOR=1)
 
 
 @dataclass

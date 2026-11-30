@@ -9,9 +9,11 @@ from __future__ import annotations
 from ..models import (
     CalendarEvent,
     DayBrief,
+    Grade,
     Homework,
     KidBrief,
     Lesson,
+    Praise,
     SchoolEvent,
     SchoolMessage,
     SourceConflict,
@@ -42,6 +44,8 @@ def collect() -> DayBrief:
                 ],
                 homework=[],
                 notes=["מחר חינוך גופני - להביא בגדי ספורט"],
+                grades=[Grade(subject="מדעים", score="94", title="בוחן", date="31.10.2026")],
+                praise=[Praise(title="חיזוק חיובי", subject="עברית", teacher="המורה שרה", date="31.10.2026")],
             ),
         ],
         messages=[

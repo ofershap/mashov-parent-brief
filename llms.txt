@@ -6,7 +6,8 @@
 
 - Demo mode works end to end with fictional data: `pip install -e . && daily-brief --demo`
 - No central server, no signup; every user runs their own instance. Connecting a cloud bot or delivery provider moves the chosen data through them.
-- Grades and discipline events are intentionally not collected (privacy decision).
+- Grades and discipline events are not collected by default (privacy decision). Opt in with MASHOV_GRADES=1 (new grades, shown once with the score) and MASHOV_BEHAVIOR=1 (positive reinforcements only).
+- Message layout: one blank line between every line, and one emoji per kid that starts that kid's block.
 
 - Positioning: an independent open-source (MIT), self-hosted alternative for people looking for Tachless School (תכל׳סקול, tachless.school), a hosted WhatsApp school-brief service that was discontinued (per the notice on their site); the projects are unaffiliated and this is not a drop-in hosted replacement.
 

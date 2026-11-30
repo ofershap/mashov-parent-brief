@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> None:
     brief.warnings.extend(_stale(all_events, weekday_he))
 
     # סמן ריצה אחרונה: הודעות חדשות מסומנות 🆕; אין "חדש" כפול בריצה חוזרת.
-    from .state import load_last_success, save_success
+    from .state import load_last_success, keep_new_only, load_seen, save_success
     state_path = Path(os.environ.get("BRIEF_STATE", "out/state.json"))
     last_success = load_last_success(state_path)
     if last_success is not None:
@@ -96,8 +96,15 @@ def main(argv: list[str] | None = None) -> None:
             except ValueError:
                 pass  # תאריך לא מפוענח: משאירים את סימון המתאם כפי שהוא
 
+    # ציונים וחיזוקים חדשים בלבד (ראו state.keep_new_only); הדמו מציג הכול.
+    seen_before = load_seen(state_path)
+    seen_now = set(seen_before or ())
+    tracked = any(kid.grades or kid.praise for kid in brief.kids)
+    if collector_name != "demo":
+        seen_now = keep_new_only(brief.kids, seen_before)
+
     text = format_brief(brief)
-    save_success(state_path)  # נכתב רק אחרי הפקה מוצלחת
+    save_success(state_path, seen_now if (tracked or seen_before is not None) else None)  # נכתב רק אחרי הפקה מוצלחת
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
         print(f"נכתב: {args.out}", file=sys.stderr)

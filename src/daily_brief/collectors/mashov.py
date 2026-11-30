@@ -30,7 +30,7 @@ import os
 import sys
 from datetime import date, datetime
 
-from ..models import WEEKDAYS_HE, DayBrief, Homework, KidBrief, Lesson, SchoolMessage, SourceStatus
+from ..models import WEEKDAYS_HE, DayBrief, Grade, Homework, KidBrief, Lesson, Praise, SchoolMessage, SourceStatus
 
 REQUIRED_ENV = ("MASHOV_USERNAME", "MASHOV_PASSWORD", "MASHOV_SEMEL", "MASHOV_KIDS")
 
@@ -41,6 +41,10 @@ REQUIRED_ENV = ("MASHOV_USERNAME", "MASHOV_PASSWORD", "MASHOV_SEMEL", "MASHOV_KI
 _MSG_SUBJECT_KEYS = ("subject", "title")
 _MSG_DATE_KEYS = ("sendTime", "date", "sentDate", "sendDate")
 _MSG_ATTACH_KEYS = ("hasAttachments", "hasAttachment", "attachments")
+
+
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class CollectorError(SystemExit):
@@ -144,6 +148,11 @@ async def _collect_all(kids: dict[str, str], day1_weekday: str) -> DayBrief:
                 homework = await client.get_homework(student_id)
                 kid_briefs.append(map_kid(name, timetable, homework, today, day1_weekday))
                 kid = kid_briefs[-1]
+                # ציונים וחיזוקים: הסכמה מפורשת של ההורה בלבד (ראו README, פרטיות).
+                if _flag("MASHOV_GRADES"):
+                    kid.grades = map_grades(name, await client.get_grades(student_id))
+                if _flag("MASHOV_BEHAVIOR"):
+                    kid.praise = map_praise(name, await client.get_behavior(student_id))
                 print(
                     f"נאסף ל{name}: {len(kid.lessons)} שיעורים, "
                     f"{len(kid.homework)} שיעורי בית.",
@@ -285,3 +294,73 @@ def map_messages(conversations) -> list[SchoolMessage]:
     if rows and not messages:
         _fail("שיחות משו״ב לא מופו (מבנה לא מוכר) — דרוש כיול.")
     return messages
+
+
+# ציונים וחיזוקים. שמות שדות: מסוכמים מהטיפוסים של הספרייה הציבורית
+# yardnsm/node-mashov (Grade: subject/date/event/grade; BehaveEvent: type/date/
+# subject/reporter) ומשם הקצה של pymashov (/grades, /behave). טרם אומתו מול
+# חשבון חי, לכן המיפוי סובלני לכמה שמות שדה ונכשל סגור אם אין ציון קריא.
+_GRADE_SCORE_KEYS = ("grade", "gradeValue", "score")
+_GRADE_SUBJECT_KEYS = ("subject", "subjectName")
+_GRADE_TITLE_KEYS = ("event", "eventName", "gradingEvent", "title")
+_GRADE_DATE_KEYS = ("date", "gradingEventDate", "eventDate")
+_BEHAVE_TYPE_KEYS = ("type", "achvaName", "eventName", "name")
+_BEHAVE_SUBJECT_KEYS = ("subject", "subjectName")
+_BEHAVE_TEACHER_KEYS = ("reporter", "teacher", "reporterName")
+_BEHAVE_DATE_KEYS = ("date", "lessonDate", "eventDate")
+# מילות זיהוי לחיזוק חיובי בשם סוג הרישום. כיולו מול משו״ב אמיתית (AGENTS.md צעד 5).
+_PRAISE_WORDS = ("חיזוק", "חיובי", "positive", "praise", "commend")
+
+
+def _score_text(value) -> str:
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, (int, float)):
+        return str(int(value)) if float(value).is_integer() else str(value)
+    return str(value).strip()
+
+
+def map_grades(name: str, rows) -> list[Grade]:
+    """ממפה ציונים גולמיים. רשומה בלי ציון (עדיין לא הוזן) מדולגת; מבנה זר נכשל סגור."""
+    rows = _require_list(rows, f"ציונים של {name}")
+    out: list[Grade] = []
+    unreadable = 0
+    for raw in rows:
+        _require_dict(raw, f"רשומת ציון של {name}")
+        score = ""
+        for key in _GRADE_SCORE_KEYS:
+            score = _score_text(raw.get(key))
+            if score:
+                break
+        if not score:
+            unreadable += 1
+            continue
+        subject = _first_key(raw, _GRADE_SUBJECT_KEYS)
+        title = _first_key(raw, _GRADE_TITLE_KEYS)
+        date_ = _format_given(_first_key(raw, _GRADE_DATE_KEYS))
+        out.append(Grade(
+            subject=subject, score=score, title=title, date=date_,
+            key="|".join((subject, title, date_, score)),
+        ))
+    if rows and not out and unreadable == len(rows):
+        _fail(f"אף רשומת ציון של {name} לא נקראה ({unreadable} רשומות): דרוש כיול של שמות השדות.")
+    return out
+
+
+def map_praise(name: str, rows) -> list[Praise]:
+    """מסנן את רשומות ההתנהגות לחיזוקים חיוביים בלבד. הערות שליליות/היעדרויות לא נאספות."""
+    rows = _require_list(rows, f"התנהגות של {name}")
+    out: list[Praise] = []
+    for raw in rows:
+        _require_dict(raw, f"רשומת התנהגות של {name}")
+        kind = _first_key(raw, _BEHAVE_TYPE_KEYS)
+        if not any(word in kind.lower() for word in _PRAISE_WORDS):
+            continue
+        subject = _first_key(raw, _BEHAVE_SUBJECT_KEYS)
+        teacher = _first_key(raw, _BEHAVE_TEACHER_KEYS)
+        date_ = _format_given(_first_key(raw, _BEHAVE_DATE_KEYS))
+        out.append(Praise(
+            title=kind, subject=subject, teacher=teacher, date=date_,
+            key="|".join((kind, subject, teacher, date_)),
+        ))
+    return out

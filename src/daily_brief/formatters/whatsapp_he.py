@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from ..models import DayBrief, KidBrief
 
-_EMOJI = ["👧", "👦", "🧒", "👶"]
+# אימוג'ים ניטרליים (לא מרמזים על מגדר הילד): רק מבדילים בין ילד לילד.
+_EMOJI = ["📘", "📗", "📙", "📕", "📓", "📔"]
 
 
 def format_brief(brief: DayBrief) -> str:

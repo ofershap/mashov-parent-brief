@@ -107,7 +107,7 @@ class FormatTest(unittest.TestCase):
 
     def test_blank_line_between_every_line_in_a_kid_block(self):
         lines = self.text.split("\n")
-        start = lines.index("👧 *נועה*")
+        start = lines.index("📘 *נועה*")
         block = lines[start:start + 7]
         self.assertEqual(block[1], "")
         self.assertTrue(block[2].startswith("🕐"))
@@ -115,8 +115,12 @@ class FormatTest(unittest.TestCase):
         self.assertTrue(block[4].startswith("📚"))
 
     def test_each_kid_starts_with_a_different_emoji(self):
-        self.assertIn("👧 *נועה*", self.text)
-        self.assertIn("👦 *עמית*", self.text)
+        self.assertIn("📘 *נועה*", self.text)
+        self.assertIn("📗 *עמית*", self.text)
+
+    def test_kid_emojis_are_gender_neutral(self):
+        for banned in ("👧", "👦", "👨", "👩", "🚹", "🚺"):
+            self.assertNotIn(banned, self.text)
 
     def test_no_grade_lines_when_none(self):
         brief = demo.collect()

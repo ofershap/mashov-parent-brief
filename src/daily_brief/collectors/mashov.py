@@ -308,8 +308,17 @@ _BEHAVE_TYPE_KEYS = ("type", "achvaName", "eventName", "name")
 _BEHAVE_SUBJECT_KEYS = ("subject", "subjectName")
 _BEHAVE_TEACHER_KEYS = ("reporter", "teacher", "reporterName")
 _BEHAVE_DATE_KEYS = ("date", "lessonDate", "eventDate")
-# מילות זיהוי לחיזוק חיובי בשם סוג הרישום. כיולו מול משו״ב אמיתית (AGENTS.md צעד 5).
-_PRAISE_WORDS = ("חיזוק", "חיובי", "positive", "praise", "commend")
+# סוג הרישום של חיזוק חיובי כפי שמשו״ב מציגה אותו בממשק: סוג מובנה, לא ניחוש
+# לפי רגש או מילה חיובית. התאמה מדויקת בלבד (אחרי trim); כל סוג אחר לא נחשב
+# חיזוק ולא מוצג. אם בבית הספר שלכם השם שונה, הגדירו MASHOV_PRAISE_TYPES
+# (מופרד בפסיקים). אימות מול ה-API החי טרם נעשה (AGENTS.md צעד 5).
+DEFAULT_PRAISE_TYPES = ("חיזוק חיובי",)
+
+
+def _praise_types() -> frozenset[str]:
+    raw = os.environ.get("MASHOV_PRAISE_TYPES", "")
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    return frozenset(items or DEFAULT_PRAISE_TYPES)
 
 
 def _score_text(value) -> str:
@@ -347,20 +356,30 @@ def map_grades(name: str, rows) -> list[Grade]:
     return out
 
 
-def map_praise(name: str, rows) -> list[Praise]:
-    """מסנן את רשומות ההתנהגות לחיזוקים חיוביים בלבד. הערות שליליות/היעדרויות לא נאספות."""
+def map_praise(name: str, rows, praise_types: frozenset[str] | None = None) -> list[Praise]:
+    """מסנן את רשומות ההתנהגות לסוגי חיזוק חיובי מוכרים (התאמה מדויקת) בלבד.
+
+    כל סוג אחר (נוכחות, איחור, הערה...) לא נאסף ולא מוצג, ובפרט לא מנחשים לפי
+    מילה. רשומה בלי שדה סוג קריא נכשלת סגור: אי אפשר לדעת מה היא.
+    """
+    known = praise_types if praise_types is not None else _praise_types()
     rows = _require_list(rows, f"התנהגות של {name}")
     out: list[Praise] = []
     for raw in rows:
         _require_dict(raw, f"רשומת התנהגות של {name}")
-        kind = _first_key(raw, _BEHAVE_TYPE_KEYS)
-        if not any(word in kind.lower() for word in _PRAISE_WORDS):
+        kind = _first_key(raw, _BEHAVE_TYPE_KEYS).strip()
+        if not kind:
+            _fail(f"רשומת התנהגות בלי סוג קריא אצל {name}: דרוש כיול של שמות השדות.")
+        if kind not in known:
             continue
         subject = _first_key(raw, _BEHAVE_SUBJECT_KEYS)
         teacher = _first_key(raw, _BEHAVE_TEACHER_KEYS)
         date_ = _format_given(_first_key(raw, _BEHAVE_DATE_KEYS))
+        lesson = _score_text(raw.get("lesson"))
+        # זהות האירוע כוללת את הסוג והשיעור: אותו ילד/תאריך/מקצוע יכול להכיל גם
+        # רשומת נוכחות וגם רשומת חיזוק חיובי נפרדת, והן לא מתמזגות.
         out.append(Praise(
             title=kind, subject=subject, teacher=teacher, date=date_,
-            key="|".join((kind, subject, teacher, date_)),
+            key="|".join((kind, subject, teacher, date_, lesson)),
         ))
     return out

@@ -33,6 +33,16 @@ class GradesMappingTest(unittest.TestCase):
         grades = map_grades("נועה", [{"subject": "ספורט", "grade": 0, "date": "2030-01-01T00:00:00"}])
         self.assertEqual([g.score for g in grades], ["0"])
 
+    def test_identity_is_the_assessment_not_row_order(self):
+        rows = [
+            {"subject": "מתמטיקה", "event": "בוחן א", "date": "2030-11-02T00:00:00", "grade": 90},
+            {"subject": "מתמטיקה", "event": "בוחן ב", "date": "2030-11-02T00:00:00", "grade": 90},
+        ]
+        a = map_grades("נועה", rows)
+        b = map_grades("נועה", list(reversed(rows)))
+        self.assertEqual(len({g.key for g in a}), 2)
+        self.assertEqual({g.key for g in a}, {g.key for g in b})
+
     def test_wrong_envelope_fails_closed(self):
         with self.assertRaises(CollectorError):
             map_grades("נועה", {"grades": []})
@@ -51,6 +61,29 @@ class PraiseMappingTest(unittest.TestCase):
         self.assertEqual(len(praise), 1)
         self.assertEqual(praise[0].title, "חיזוק חיובי")
         self.assertEqual(praise[0].teacher, "המורה שרה")
+
+    def test_generic_positive_words_are_not_praise(self):
+        rows = [{"type": "התנהגות חיובית מאוד", "subject": "עברית", "date": "2030-11-02T00:00:00"},
+                {"type": "positive remark", "subject": "עברית", "date": "2030-11-02T00:00:00"}]
+        self.assertEqual(map_praise("עמית", rows), [])
+
+    def test_exact_type_override(self):
+        rows = [{"type": "עידוד", "subject": "עברית", "date": "2030-11-02T00:00:00"}]
+        self.assertEqual(len(map_praise("עמית", rows, frozenset({"עידוד"}))), 1)
+
+    def test_record_without_readable_type_fails_closed(self):
+        with self.assertRaises(CollectorError):
+            map_praise("עמית", [{"subject": "עברית"}])
+
+    def test_presence_and_praise_same_day_subject_lesson_stay_separate(self):
+        rows = [
+            {"type": "נוכח", "subject": "עברית", "reporter": "המורה שרה", "date": "2030-11-02T00:00:00", "lesson": 2},
+            {"type": "חיזוק חיובי", "subject": "עברית", "reporter": "המורה שרה", "date": "2030-11-02T00:00:00", "lesson": 2},
+            {"type": "חיזוק חיובי", "subject": "עברית", "reporter": "המורה שרה", "date": "2030-11-02T00:00:00", "lesson": 3},
+        ]
+        praise = map_praise("עמית", rows)
+        self.assertEqual(len(praise), 2)  # נוכחות לא נספרת
+        self.assertEqual(len({p.key for p in praise}), 2)  # שיעור שונה = אירוע שונה
 
     def test_wrong_envelope_fails_closed(self):
         with self.assertRaises(CollectorError):

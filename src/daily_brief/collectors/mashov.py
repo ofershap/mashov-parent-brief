@@ -296,11 +296,14 @@ def map_messages(conversations) -> list[SchoolMessage]:
     return messages
 
 
-# ציונים וחיזוקים. שמות שדות: מסוכמים מהטיפוסים של הספרייה הציבורית
-# yardnsm/node-mashov (Grade: subject/date/event/grade; BehaveEvent: type/date/
-# subject/reporter) ומשם הקצה של pymashov (/grades, /behave). טרם אומתו מול
-# חשבון חי, לכן המיפוי סובלני לכמה שמות שדה ונכשל סגור אם אין ציון קריא.
+# ציונים וחיזוקים. צורות /grades ו-/behave אומתו 2.12.2026 במעבר קריאה-בלבד
+# מאושר מול אפליקציית ההורים של משו״ב (מפתחות וסוגים בלבד; שדות טקסט חופשי הם
+# מידע אישי ולא תועדו). המיפוי נשאר סובלני לכמה שמות שדה ונכשל סגור על סטייה.
+# ציון מספרי = grade (עשוי להיעדר בשורה מילולית); ציון מילולי = textualGrade
+# (נצפו "מצוין", "מספיק"). rangeGrade (תווית טווח) נצפתה אך לא ממופה: לא
+# מציגים טווח כציון. ידועות גם נקודות /dailyBehave ו-/outBehave — לא נאספות.
 _GRADE_SCORE_KEYS = ("grade", "gradeValue", "score")
+_GRADE_VERBAL_KEYS = ("textualGrade",)
 _GRADE_SUBJECT_KEYS = ("subject", "subjectName")
 _GRADE_TITLE_KEYS = ("event", "eventName", "gradingEvent", "title")
 _GRADE_DATE_KEYS = ("date", "gradingEventDate", "eventDate")
@@ -308,28 +311,58 @@ _BEHAVE_TYPE_KEYS = ("type", "achvaName", "eventName", "name")
 _BEHAVE_SUBJECT_KEYS = ("subject", "subjectName")
 _BEHAVE_TEACHER_KEYS = ("reporter", "teacher", "reporterName")
 _BEHAVE_DATE_KEYS = ("date", "lessonDate", "eventDate")
-# סוג הרישום של חיזוק חיובי כפי שמשו״ב מציגה אותו בממשק: סוג מובנה, לא ניחוש
-# לפי רגש או מילה חיובית. התאמה מדויקת בלבד (אחרי trim); כל סוג אחר לא נחשב
-# חיזוק ולא מוצג. אם בבית הספר שלכם השם שונה, הגדירו MASHOV_PRAISE_TYPES
-# (מופרד בפסיקים). אימות מול ה-API החי טרם נעשה (AGENTS.md צעד 5).
+# סוג הרישום של חיזוק חיובי כפי שמשו״ב מציגה אותו: סוג מובנה, לא ניחוש לפי
+# רגש או מילה חיובית. התאמה מדויקת בלבד (אחרי trim); כל סוג אחר לא נחשב חיזוק
+# ולא מוצג. אם בבית הספר שלכם השם שונה, הגדירו MASHOV_PRAISE_TYPES (מופרד
+# בפסיקים). אומת 2.12.2026 (ראו VERIFIED_BEHAVIOR_EVENTS).
 DEFAULT_PRAISE_TYPES = ("חיזוק חיובי",)
 
+# אירועי התנהגות מאומתים (שם achvaName: משקל) — מקור: מעבר קריאה-בלבד מאושר
+# 2.12.2026 מול אפליקציית ההורים (GET /behave; eventCode=achvaCode). משקל
+# שלילי = אירוע שלילי; חיובי = חיזוק; אפס (נוכחות/חיסור) לא נאסף כלל. סוג
+# שאינו בטבלה לעולם לא נאסף אוטומטית (נכשל סגור מול סוגים לא מוכרים).
+VERIFIED_BEHAVIOR_EVENTS = {
+    "חיזוק חיובי": 3,
+    "איחור": -1,
+    "הפרעה": -5,
+    "אי הבאת ציוד": -1,
+    "אי הכנת שיעורי בית": -1,
+    "אי הכנת משימות כיתה": -1,
+    "אי הגעה בתלבושת": -1,
+    "אי ביצוע הוראות מורה": -2,
+    "אלימות": -10,
+    "אי התארגנות": -2,
+    "נוכחות": 0,
+    "נוכחות- למידה מרחוק": 0,
+    "חיסור": 0,
+}
+# ברירת המחדל של "שלילי": שמות הסוגים בעלי המשקל השלילי בלבד, כפי שאומתו.
+# התצוגה מראה את שם האירוע המדויק (למשל "איחור"), לא שם קטגוריה גנרי.
+DEFAULT_NEGATIVE_TYPES = frozenset(
+    name for name, weight in VERIFIED_BEHAVIOR_EVENTS.items() if weight < 0
+)
 
-def _types_from_env(name: str, default: tuple[str, ...] = ()) -> frozenset[str]:
-    items = [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
-    return frozenset(items or default)
+
+def _types_from_env(name: str, default=()) -> frozenset[str]:
+    raw = os.environ.get(name, "").strip()
+    if raw == "-":
+        return frozenset()  # כיבוי מפורש של הקטגוריה (למשל MASHOV_NEGATIVE_TYPES=-)
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    return frozenset(items) if items else frozenset(default)
 
 
 def behavior_categories() -> dict[str, frozenset[str]]:
     """קטגוריות התנהגות לאיסוף, לפי שם הסוג המדויק במשו״ב.
 
-    חיזוק חיובי: ברירת מחדל מוכרת. שלילי והערות: אין ברירת מחדל, כי שמות הסוגים
-    בממשק טרם אומתו; הם נאספים רק אם הגדרתם אותם במפורש
-    (MASHOV_NEGATIVE_TYPES, MASHOV_REMARK_TYPES). בלי הגדרה: לא נאספים.
+    חיזוק חיובי ושלילי: ברירות מחדל מתוך VERIFIED_BEHAVIOR_EVENTS (משקל חיובי
+    ושלילי), כפי שאומתו 2.12.2026. נוכחות/חיסור (משקל 0) וסוגים לא מוכרים לא
+    נאספים. הערות: אין סוגים מאומתים, לכן נאספות רק עם שם מדויק ב-
+    MASHOV_REMARK_TYPES. משתנה סביבה שמוגדר מחליף את ברירת המחדל שלו; הערך
+    "-" מכבה את הקטגוריה לגמרי.
     """
     return {
         "praise": _types_from_env("MASHOV_PRAISE_TYPES", DEFAULT_PRAISE_TYPES),
-        "negative": _types_from_env("MASHOV_NEGATIVE_TYPES"),
+        "negative": _types_from_env("MASHOV_NEGATIVE_TYPES", DEFAULT_NEGATIVE_TYPES),
         "remark": _types_from_env("MASHOV_REMARK_TYPES"),
     }
 
@@ -343,7 +376,8 @@ def _score_text(value) -> str:
 
 
 def map_grades(name: str, rows) -> list[Grade]:
-    """ממפה ציונים גולמיים. רשומה בלי ציון (עדיין לא הוזן) מדולגת; מבנה זר נכשל סגור."""
+    """ממפה ציונים גולמיים. ציון מספרי (grade) או מילולי (textualGrade); רשומה
+    בלי אף אחד מהם (עדיין לא הוזן) מדולגת; מבנה זר נכשל סגור."""
     rows = _require_list(rows, f"ציונים של {name}")
     out: list[Grade] = []
     unreadable = 0
@@ -354,6 +388,12 @@ def map_grades(name: str, rows) -> list[Grade]:
             score = _score_text(raw.get(key))
             if score:
                 break
+        if not score:
+            # ציון מילולי בלי מספר (למשל "מצוין") — textualGrade, אומת 2.12.2026.
+            for key in _GRADE_VERBAL_KEYS:
+                score = _score_text(raw.get(key))
+                if score:
+                    break
         if not score:
             unreadable += 1
             continue

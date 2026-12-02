@@ -8,8 +8,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+import os
+import unittest.mock
+
 from daily_brief.collectors import demo
-from daily_brief.collectors.mashov import CollectorError, map_grades, map_praise
+from daily_brief.collectors.mashov import CollectorError, behavior_categories, map_grades, map_praise
 from daily_brief.formatters import format_brief
 from daily_brief.models import Grade, KidBrief, Praise
 from daily_brief.state import keep_new_only, load_seen, save_success
@@ -24,10 +27,26 @@ def _load(name):
 class GradesMappingTest(unittest.TestCase):
     def test_maps_scores_and_skips_entries_without_score(self):
         grades = map_grades("נועה", _load("mashov_grades.json"))
-        self.assertEqual([g.score for g in grades], ["92", "87.5"])
+        self.assertEqual([g.score for g in grades], ["92", "87.5", "מצוין"])
         self.assertEqual(grades[0].subject, "מתמטיקה")
         self.assertEqual(grades[0].title, "בוחן פרק 3")
         self.assertEqual(grades[0].date, "2.11.2030")
+
+    def test_verbal_grade_without_number_is_mapped(self):
+        grades = map_grades("נועה", _load("mashov_grades.json"))
+        verbal = grades[-1]
+        self.assertEqual((verbal.subject, verbal.title, verbal.score, verbal.revision),
+                         ("אמנות", "מבחן סיום", "מצוין", "מצוין"))
+
+    def test_numeric_grade_wins_over_verbal_and_range_labels(self):
+        rows = [{"subjectName": "מתמטיקה", "gradingEvent": "בוחן", "eventDate": "2030-11-02T00:00:00",
+                 "grade": 88, "textualGrade": "טוב מאוד", "rangeGrade": "טוב מאוד"}]
+        self.assertEqual([g.score for g in map_grades("נועה", rows)], ["88"])
+
+    def test_range_label_alone_is_not_a_grade(self):
+        # rangeGrade בלי grade/textualGrade אינו ציון - נכשל סגור, לא מנחשים
+        with self.assertRaises(CollectorError):
+            map_grades("נועה", [{"subjectName": "מתמטיקה", "rangeGrade": "מספיק"}])
 
     def test_zero_is_a_real_score(self):
         grades = map_grades("נועה", [{"subject": "ספורט", "grade": 0, "date": "2030-01-01T00:00:00"}])
@@ -56,11 +75,11 @@ class GradesMappingTest(unittest.TestCase):
 
 
 class PraiseMappingTest(unittest.TestCase):
-    def test_only_positive_reinforcement_is_kept(self):
-        praise = map_praise("עמית", _load("mashov_behave.json"))
-        self.assertEqual(len(praise), 1)
-        self.assertEqual(praise[0].title, "חיזוק חיובי")
-        self.assertEqual(praise[0].teacher, "המורה שרה")
+    def test_default_collects_praise_and_verified_negative_types(self):
+        out = map_praise("עמית", _load("mashov_behave.json"))
+        self.assertEqual([(p.category, p.title) for p in out],
+                         [("praise", "חיזוק חיובי"), ("negative", "איחור"), ("negative", "הפרעה")])
+        self.assertEqual(out[0].teacher, "המורה שרה")
 
     def test_generic_positive_words_are_not_praise(self):
         rows = [{"type": "התנהגות חיובית מאוד", "subject": "עברית", "date": "2030-11-02T00:00:00"},
@@ -174,20 +193,37 @@ class BehaviorCategoriesTest(unittest.TestCase):
         {"type": "הערה על שיעור", "subject": "אנגלית", "date": "2030-11-02T00:00:00", "lesson": 5},
     ]
 
-    def test_default_collects_only_positive_reinforcement(self):
-        out = map_praise("עמית", self.ROWS, {"praise": frozenset({"חיזוק חיובי"}), "negative": frozenset(), "remark": frozenset()})
-        self.assertEqual([(p.category, p.title) for p in out], [("praise", "חיזוק חיובי")])
+    def test_default_collects_praise_and_verified_negatives(self):
+        out = map_praise("עמית", self.ROWS)  # סביבה ריקה: ברירות המחדל המאומתות
+        self.assertEqual([(p.category, p.title) for p in out],
+                         [("praise", "חיזוק חיובי"), ("negative", "איחור")])
 
-    def test_unconfigured_categories_collect_nothing_not_guessed(self):
-        out = map_praise("עמית", self.ROWS)  # סביבה ריקה: רק ברירת המחדל המוכרת
-        self.assertEqual([p.category for p in out], ["praise"])
+    def test_unverified_and_zero_weight_types_are_never_collected(self):
+        out = map_praise("עמית", self.ROWS)
+        # נוכחות/חיסור (משקל 0), שם לא מאומת ("ציוד לא הובא") והערה לא מוגדרת - לא נאספים
+        self.assertFalse({"נוכח", "חיסור", "ציוד לא הובא", "הערה על שיעור"} & {p.title for p in out})
 
     def test_remark_and_negative_only_when_configured_exactly(self):
         cats = {"praise": frozenset({"חיזוק חיובי"}), "negative": frozenset({"ציוד לא הובא"}), "remark": frozenset({"הערה על שיעור"})}
         out = map_praise("עמית", self.ROWS, cats)
         self.assertEqual(sorted(p.category for p in out), ["negative", "praise", "remark"])
-        # נוכחות/חיסור/איחור לא מומרים לשלילי בשום מצב
-        self.assertFalse({"נוכח", "חיסור", "איחור"} & {p.title for p in out})
+        # נוכחות/חיסור לא מומרים לשלילי בשום מצב
+        self.assertFalse({"נוכח", "חיסור"} & {p.title for p in out})
+
+    def test_verified_weights_define_the_default_categories(self):
+        from daily_brief.collectors.mashov import (
+            DEFAULT_NEGATIVE_TYPES, DEFAULT_PRAISE_TYPES, VERIFIED_BEHAVIOR_EVENTS,
+        )
+        self.assertEqual(DEFAULT_NEGATIVE_TYPES,
+                         frozenset(n for n, w in VERIFIED_BEHAVIOR_EVENTS.items() if w < 0))
+        self.assertTrue(all(VERIFIED_BEHAVIOR_EVENTS[n] > 0 for n in DEFAULT_PRAISE_TYPES))
+        # נוכחות/חיסור (משקל 0) לעולם לא בקטגוריית ברירת המחדל השלילית
+        self.assertFalse({"נוכחות", "נוכחות- למידה מרחוק", "חיסור"} & set(DEFAULT_NEGATIVE_TYPES))
+
+    def test_dash_disables_a_category(self):
+        with unittest.mock.patch.dict(os.environ, {"MASHOV_NEGATIVE_TYPES": "-"}):
+            self.assertEqual(behavior_categories()["negative"], frozenset())
+        self.assertIn("איחור", behavior_categories()["negative"])
 
     def test_category_icons_in_format(self):
         kid = KidBrief(name="עמית", praise=[Praise("הערה על שיעור", category="remark", subject="אנגלית"),
